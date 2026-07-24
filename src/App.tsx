@@ -11,28 +11,33 @@ function uid() { return crypto.randomUUID() }
 function low(item: Item) { return item.qty <= item.min }
 
 export default function App() {
-  if (!supabase) return <InventoryApp />
+  if (!supabase) return <SetupRequired />
   return <CloudGate />
+}
+
+function SetupRequired() {
+  return <main className="app-shell"><header className="topbar"><div className="brand"><span className="brand-mark">▤</span><span>TruckStock</span></div></header><section className="setup-card"><p className="eyebrow">SETUP REQUIRED</p><h1>Connect your team account</h1><p>Add the Supabase project URL and publishable key to the app’s environment settings, then restart TruckStock. Inventory access stays locked until authentication is configured.</p></section></main>
 }
 
 function CloudGate() {
   const [user, setUser] = useState<any>(null)
   const [ready, setReady] = useState(false)
-  useEffect(() => { supabase!.auth.getSession().then(({ data }) => { setUser(data.session?.user ?? null); setReady(true) }); const { data: { subscription } } = supabase!.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null)); return () => subscription.unsubscribe() }, [])
+  useEffect(() => { supabase!.auth.getUser().then(({ data }) => { setUser(data.user ?? null); setReady(true) }); const { data: { subscription } } = supabase!.auth.onAuthStateChange((_event, session) => setUser(session?.user ?? null)); return () => subscription.unsubscribe() }, [])
   if (!ready) return <main className="app-shell"><div className="empty">Loading your truck stock…</div></main>
   if (!user) return <SignIn />
-  return <InventoryApp key={user.id} userId={user.id} userEmail={user.email} />
+  const displayName = user.user_metadata?.full_name || user.email?.split('@')[0] || 'Technician'
+  return <InventoryApp key={user.id} userId={user.id} userEmail={user.email || ''} userName={displayName} />
 }
 
 function SignIn() {
-  const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [message, setMessage] = useState(''), [mode, setMode] = useState<'signin' | 'signup'>('signin')
-  const submit = async (e: FormEvent) => { e.preventDefault(); const result = mode === 'signin' ? await supabase!.auth.signInWithPassword({ email, password }) : await supabase!.auth.signUp({ email, password }); setMessage(result.error?.message || (mode === 'signup' ? 'Check your email to confirm your account.' : 'Signed in.')) }
-  return <main className="app-shell"><header className="topbar"><div className="brand"><span className="brand-mark">▤</span><span>TruckStock</span></div></header><form className="form-sheet auth-card" onSubmit={submit}><p className="eyebrow">TECHNICIAN ACCESS</p><h2>{mode === 'signin' ? 'Welcome back' : 'Create your account'}</h2><p className="location">Your vehicle inventory stays private to your account.</p><label>Email<input required type="email" value={email} onChange={e => setEmail(e.target.value)} /></label><label>Password<input required type="password" minLength={6} value={password} onChange={e => setPassword(e.target.value)} /></label>{message && <p className="auth-message">{message}</p>}<button className="primary-button" type="submit">{mode === 'signin' ? 'Sign in' : 'Create account'}</button><button className="text-button auth-toggle" type="button" onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setMessage('') }}>{mode === 'signin' ? 'Need an account? Sign up' : 'Already have an account? Sign in'}</button></form></main>
+  const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [fullName, setFullName] = useState(''), [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [mode, setMode] = useState<'signin' | 'signup'>('signin')
+  const submit = async (e: FormEvent) => { e.preventDefault(); setBusy(true); setMessage(''); const result = mode === 'signin' ? await supabase!.auth.signInWithPassword({ email, password }) : await supabase!.auth.signUp({ email, password, options: { data: { full_name: fullName.trim() } } }); setBusy(false); setMessage(result.error?.message || (mode === 'signup' ? 'Account created. Check your email if confirmation is required.' : 'Signed in.')) }
+  return <main className="app-shell auth-page"><header className="topbar"><div className="brand"><span className="brand-mark">▤</span><span>TruckStock</span></div></header><form className="form-sheet auth-card" onSubmit={submit}><p className="eyebrow">TECHNICIAN ACCESS</p><h2>{mode === 'signin' ? 'Welcome back' : 'Join the team'}</h2><p className="location">Sign in to access the inventory assigned to your vehicle.</p>{mode === 'signup' && <label>Full name<input required autoComplete="name" value={fullName} onChange={e => setFullName(e.target.value)} placeholder="e.g. Jordan Davis" /></label>}<label>Email<input required type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} /></label><label>Password<input required type="password" minLength={6} autoComplete={mode === 'signin' ? 'current-password' : 'new-password'} value={password} onChange={e => setPassword(e.target.value)} /></label>{message && <p className="auth-message">{message}</p>}<button className="primary-button" disabled={busy} type="submit">{busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}</button><button className="text-button auth-toggle" type="button" onClick={() => { setMode(mode === 'signin' ? 'signup' : 'signin'); setMessage('') }}>{mode === 'signin' ? 'New technician? Create an account' : 'Already have an account? Sign in'}</button></form></main>
 }
 
-function InventoryApp({ userId, userEmail }: { userId?: string; userEmail?: string }) {
-  const [items, setItems] = useState<Item[]>(() => JSON.parse(localStorage.getItem('truckstock-items') || 'null') || [])
-  const [list, setList] = useState<ListItem[]>(() => JSON.parse(localStorage.getItem('truckstock-list') || 'null') || [])
+function InventoryApp({ userId, userEmail, userName }: { userId: string; userEmail: string; userName: string }) {
+  const [items, setItems] = useState<Item[]>(() => JSON.parse(localStorage.getItem(`truckstock-items:${userId}`) || 'null') || [])
+  const [list, setList] = useState<ListItem[]>(() => JSON.parse(localStorage.getItem(`truckstock-list:${userId}`) || 'null') || [])
   const [tab, setTab] = useState<Tab>('home')
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState('All')
@@ -41,12 +46,12 @@ function InventoryApp({ userId, userEmail }: { userId?: string; userEmail?: stri
   const [active, setActive] = useState<Item | null>(null)
   const [toast, setToast] = useState('')
   const [undo, setUndo] = useState<null | (() => void)>(null)
-  const synced = useRef(!userId)
-  useEffect(() => localStorage.setItem('truckstock-items', JSON.stringify(items)), [items])
-  useEffect(() => localStorage.setItem('truckstock-list', JSON.stringify(list)), [list])
+  const synced = useRef(false)
+  useEffect(() => localStorage.setItem(`truckstock-items:${userId}`, JSON.stringify(items)), [items, userId])
+  useEffect(() => localStorage.setItem(`truckstock-list:${userId}`, JSON.stringify(list)), [list, userId])
   useEffect(() => { if (!userId) return; (async () => { const [{ data: cloudItems }, { data: cloudList }] = await Promise.all([supabase!.from('inventory_items').select('*').order('created_at', { ascending: false }), supabase!.from('shopping_list_items').select('*').order('created_at')]); if (cloudItems) setItems(cloudItems as Item[]); if (cloudList) setList(cloudList.map((entry: any) => ({ ...entry, itemId: entry.item_id })) as ListItem[]); synced.current = true })() }, [userId])
-  useEffect(() => { if (!userId || !synced.current) return; supabase!.from('inventory_items').upsert(items.map(({ id, ...item }) => ({ ...item, id, user_id: userId }))) }, [items, userId])
-  useEffect(() => { if (!userId || !synced.current) return; supabase!.from('shopping_list_items').upsert(list.map(({ id, itemId, ...item }) => ({ ...item, id, item_id: itemId || null, user_id: userId }))) }, [list, userId])
+  useEffect(() => { if (!synced.current || !items.length) return; supabase!.from('inventory_items').upsert(items.map(({ id, ...item }) => ({ ...item, id, user_id: userId }))) }, [items, userId])
+  useEffect(() => { if (!synced.current || !list.length) return; supabase!.from('shopping_list_items').upsert(list.map(({ id, itemId, ...item }) => ({ ...item, id, item_id: itemId || null, user_id: userId }))) }, [list, userId])
   const lows = items.filter(low)
   const favorites = items.filter(i => i.favorite)
   const categories = ['All', ...Array.from(new Set(items.map(i => i.category)))]
@@ -64,7 +69,9 @@ function InventoryApp({ userId, userEmail }: { userId?: string; userEmail?: stri
   }
   const receive = (entry: ListItem) => {
     setItems(current => entry.itemId ? current.map(i => i.id === entry.itemId ? { ...i, qty: i.qty + entry.qty, updated: 'Restocked just now' } : i) : current)
-    setList(current => current.filter(x => x.id !== entry.id)); notify('Marked as picked up')
+    setList(current => current.filter(x => x.id !== entry.id))
+    supabase!.from('shopping_list_items').delete().eq('id', entry.id)
+    notify('Marked as picked up')
   }
   const deleteItem = (item: Item) => {
     if (!window.confirm(`Delete ${item.name} from truck stock?`)) return
@@ -76,8 +83,8 @@ function InventoryApp({ userId, userEmail }: { userId?: string; userEmail?: stri
     notify('Item deleted', () => { setItems(previousItems); setList(previousList) })
   }
   return <main className="app-shell">
-    <header className="topbar"><div className="brand"><span className="brand-mark">▤</span><span>TruckStock</span></div>{userEmail ? <button className="avatar" aria-label="Sign out" title="Sign out" onClick={() => supabase!.auth.signOut()}>{userEmail.slice(0, 2).toUpperCase()}</button> : <button className="avatar" aria-label="Open profile">JD</button>}</header>
-    {tab === 'home' && <Home lows={lows} favorites={favorites} list={list} onTab={setTab} onQty={changeQty} onAddList={addToList} onOpen={setActive} />}
+    <header className="topbar"><div className="brand"><span className="brand-mark">▤</span><span>TruckStock</span></div><button className="avatar" aria-label="Sign out" title={`${userEmail} · Sign out`} onClick={() => supabase!.auth.signOut()}>{userName.split(/\s+/).map(part => part[0]).join('').slice(0, 2).toUpperCase()}</button></header>
+    {tab === 'home' && <Home name={userName} lows={lows} favorites={favorites} list={list} onTab={setTab} onQty={changeQty} onAddList={addToList} onOpen={setActive} />}
     {tab === 'stock' && <Stock items={shown} categories={categories} search={search} filter={filter} setSearch={setSearch} setFilter={setFilter} onQty={changeQty} onOpen={setActive} onAdd={() => setShowForm(true)} />}
     {tab === 'list' && <Warehouse list={list} onReceive={receive} onAdd={() => setShowListForm(true)} />}
     <button className="fab" aria-label="Add inventory item" onClick={() => setShowForm(true)}>{icons.plus}</button>
@@ -89,8 +96,8 @@ function InventoryApp({ userId, userEmail }: { userId?: string; userEmail?: stri
   </main>
 }
 
-function Home({ lows, favorites, list, onTab, onQty, onAddList, onOpen }: any) { return <section className="page home-page">
-  <div className="welcome"><div><p className="eyebrow">TUESDAY, JULY 22</p><h1>Ready for the road,<br/><em>Jordan.</em></h1></div><span className="sun">☀</span></div>
+function Home({ name, lows, favorites, list, onTab, onQty, onAddList, onOpen }: any) { const today = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date()).toUpperCase(); return <section className="page home-page">
+  <div className="welcome"><div><p className="eyebrow">{today}</p><h1>Ready for the road,<br/><em>{name}.</em></h1></div><span className="sun">☀</span></div>
   <div className="summary-grid"><button className="summary-card alert" onClick={() => onTab('stock')}><span className="summary-icon">↓</span><strong>{lows.length}</strong><small>Need attention</small></button><button className="summary-card" onClick={() => onTab('list')}><span className="summary-icon">☷</span><strong>{list.length}</strong><small>On warehouse list</small></button></div>
   <section className="section-head"><div><p className="eyebrow">QUICK GRAB</p><h2>Favorites</h2></div><button className="text-button" onClick={() => onTab('stock')}>View all</button></section>
   <div className="favorites">{favorites.map((item: Item) => <div className="favorite-card" key={item.id} onClick={() => onOpen(item)}><span className="fav-icon">{item.category === 'Safety' ? '◈' : item.category === 'Valves' ? '◉' : '◇'}</span><strong>{item.name}</strong><small>{item.qty} {item.unit} · {item.location}</small><div className="qty-control" onClick={e => e.stopPropagation()}><button onClick={() => onQty(item.id, -1)}>−</button><b>{item.qty}</b><button onClick={() => onQty(item.id, 1)}>+</button></div></div>)}</div>

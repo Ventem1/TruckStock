@@ -13,5 +13,11 @@ create table public.shopping_list_items (
 );
 alter table public.inventory_items enable row level security;
 alter table public.shopping_list_items enable row level security;
-create policy "Users manage their own inventory" on public.inventory_items for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
-create policy "Users manage their own list" on public.shopping_list_items for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+grant select, insert, update, delete on public.inventory_items to authenticated;
+grant select, insert, update, delete on public.shopping_list_items to authenticated;
+create policy "Users manage their own inventory" on public.inventory_items for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+create policy "Users manage their own list" on public.shopping_list_items for all to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
