@@ -1,0 +1,5 @@
+{
+  "name": "TruckStock", "short_name": "TruckStock", "start_url": "/", "display": "standalone",
+  "background_color": "#f6f5ee", "theme_color": "#11372f",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
